@@ -3,10 +3,11 @@
 declare(strict_types=1);
 
 use App\Models\User;
+use Firebase\JWT\JWT;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Exceptions;
-use WorkOS\Client;
+use Psr\Http\Message\RequestInterface;
 use WorkOS\Exception\BadRequestException;
-use WorkOS\RequestClient\RequestClientInterface;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\assertAuthenticatedAs;
@@ -15,10 +16,6 @@ use function Pest\Laravel\assertGuest;
 use function Pest\Laravel\get;
 use function Pest\Laravel\post;
 use function Pest\Laravel\withSession;
-
-afterEach(function () {
-    Client::setRequestClient(null);
-});
 
 test('a guest is sent to AuthKit to log in', function () {
     get('/login')
@@ -59,9 +56,7 @@ test('the callback signs in an existing player by their WorkOS id', function () 
 
 test('a WorkOS error at the callback is reported and the player is sent home as a guest', function () {
     Exceptions::fake();
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldReceive('request')->once()->andReturn([json_encode(['error' => 'invalid_grant']), [], 400]);
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldReceive('handle')->once()->andReturn(new Response(400, [], json_encode(['error' => 'invalid_grant'])));
 
     withSession(['state' => json_encode(['state' => 'abc'])])
         ->get('/authenticate?code=expired&state='.urlencode(json_encode(['state' => 'abc'])))
@@ -105,9 +100,7 @@ test('a player whose email another player used to have can sign up', function ()
 });
 
 test('a player who cancels on AuthKit is sent home without asking WorkOS for a code', function () {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldNotReceive('request');
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldNotReceive('handle');
 
     withSession(['state' => json_encode(['state' => 'abc'])])
         ->get('/authenticate?error=access_denied&state='.urlencode(json_encode(['state' => 'abc'])))
@@ -120,6 +113,32 @@ test('logging out signs the player out', function () {
     actingAs(User::factory()->create());
 
     post('/logout')->assertRedirect('/');
+
+    assertGuest();
+});
+
+test('logging out also ends the player\'s WorkOS session', function () {
+    $key = openssl_pkey_new(['private_key_bits' => 2048]);
+    $publicKey = openssl_pkey_get_details($key)['rsa'];
+    $accessToken = JWT::encode(['sid' => 'session_abc', 'exp' => now()->addHour()->timestamp], $key, 'RS256', 'key_1');
+    fakeWorkOs()->shouldReceive('handle')
+        ->once()
+        ->withArgs(fn (RequestInterface $request): bool => (string) $request->getUri() === 'https://api.workos.com/sso/jwks/'.config('services.workos.client_id'))
+        ->andReturn(new Response(200, ['Content-Type' => 'application/json'], json_encode(['keys' => [[
+            'alg' => 'RS256',
+            'kty' => 'RSA',
+            'use' => 'sig',
+            'x5c' => ['certificate'],
+            'n' => JWT::urlsafeB64Encode($publicKey['n']),
+            'e' => JWT::urlsafeB64Encode($publicKey['e']),
+            'kid' => 'key_1',
+            'x5t#S256' => 'thumbprint',
+        ]]])));
+
+    actingAs(User::factory()->create())
+        ->withSession(['workos_access_token' => $accessToken, 'workos_refresh_token' => 'refresh-token'])
+        ->post('/logout')
+        ->assertRedirect('https://api.workos.com/user_management/sessions/logout?session_id=session_abc');
 
     assertGuest();
 });

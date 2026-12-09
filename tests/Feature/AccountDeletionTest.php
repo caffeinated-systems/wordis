@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 use App\Models\Game;
 use App\Models\User;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
-use WorkOS\Client;
+use Psr\Http\Message\RequestInterface;
 use WorkOS\Exception\ServerException;
-use WorkOS\RequestClient\RequestClientInterface;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\assertAuthenticatedAs;
@@ -17,22 +17,16 @@ use function Pest\Laravel\assertModelExists;
 use function Pest\Laravel\assertModelMissing;
 use function Pest\Laravel\delete;
 
-afterEach(function () {
-    Client::setRequestClient(null);
-});
-
 /**
- * Answer WorkOS's delete-user request for the given id with the given status code.
+ * Answer WorkOS's delete-user requests for the given id with the given status codes, one per attempt.
  */
-function workOsDeletes(string $workosId, int $status): void
+function workOsDeletes(string $workosId, int ...$statuses): void
 {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldReceive('request')
-        ->once()
-        ->withArgs(fn (string $method, string $url): bool => $method === 'delete' && $url === "https://api.workos.com/user_management/users/{$workosId}")
-        ->andReturn(['', [], $status]);
-
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldReceive('handle')
+        ->times(count($statuses))
+        ->withArgs(fn (RequestInterface $request): bool => $request->getMethod() === 'DELETE'
+            && (string) $request->getUri() === "https://api.workos.com/user_management/users/{$workosId}")
+        ->andReturn(...array_map(fn (int $status): Response => new Response($status, ['Retry-After' => '0']), $statuses));
 }
 
 test('a player deletes their WorkOS login, their account and their Games, and is signed out', function () {
@@ -62,11 +56,21 @@ test('a player whose WorkOS login is already gone still has their account delete
     assertModelMissing($user);
 });
 
+test('a player whose WorkOS delete went through but whose reply was lost still has their account deleted', function () {
+    $user = User::factory()->create(['workos_id' => 'user_leaving']);
+    workOsDeletes('user_leaving', 502, 404);
+
+    actingAs($user)->delete('/account')->assertRedirect('/');
+
+    assertGuest();
+    assertModelMissing($user);
+});
+
 test('a WorkOS failure keeps the account and its Games, and sends the player back to try again', function () {
     Exceptions::fake();
     $user = User::factory()->create(['workos_id' => 'user_staying']);
     $game = Game::factory()->for($user)->create();
-    workOsDeletes('user_staying', 500);
+    workOsDeletes('user_staying', 500, 500);
 
     actingAs($user)->delete('/account')
         ->assertRedirect(route('history'))
@@ -101,9 +105,7 @@ test('a failed local delete keeps the player signed in with everything, so they 
 });
 
 test('a guest cannot delete an account', function () {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldNotReceive('request');
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldNotReceive('handle');
 
     delete('/account')->assertRedirect(route('login'));
 });
