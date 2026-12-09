@@ -3,8 +3,10 @@
 declare(strict_types=1);
 
 use App\Models\User;
+use Firebase\JWT\JWT;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Exceptions;
+use Psr\Http\Message\RequestInterface;
 use WorkOS\Exception\BadRequestException;
 
 use function Pest\Laravel\actingAs;
@@ -111,6 +113,32 @@ test('logging out signs the player out', function () {
     actingAs(User::factory()->create());
 
     post('/logout')->assertRedirect('/');
+
+    assertGuest();
+});
+
+test('logging out also ends the player\'s WorkOS session', function () {
+    $key = openssl_pkey_new(['private_key_bits' => 2048]);
+    $publicKey = openssl_pkey_get_details($key)['rsa'];
+    $accessToken = JWT::encode(['sid' => 'session_abc', 'exp' => now()->addHour()->timestamp], $key, 'RS256', 'key_1');
+    fakeWorkOs()->shouldReceive('handle')
+        ->once()
+        ->withArgs(fn (RequestInterface $request): bool => (string) $request->getUri() === 'https://api.workos.com/sso/jwks/'.config('services.workos.client_id'))
+        ->andReturn(new Response(200, ['Content-Type' => 'application/json'], json_encode(['keys' => [[
+            'alg' => 'RS256',
+            'kty' => 'RSA',
+            'use' => 'sig',
+            'x5c' => ['certificate'],
+            'n' => JWT::urlsafeB64Encode($publicKey['n']),
+            'e' => JWT::urlsafeB64Encode($publicKey['e']),
+            'kid' => 'key_1',
+            'x5t#S256' => 'thumbprint',
+        ]]])));
+
+    actingAs(User::factory()->create())
+        ->withSession(['workos_access_token' => $accessToken, 'workos_refresh_token' => 'refresh-token'])
+        ->post('/logout')
+        ->assertRedirect('https://api.workos.com/user_management/sessions/logout?session_id=session_abc');
 
     assertGuest();
 });

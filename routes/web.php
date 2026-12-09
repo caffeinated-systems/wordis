@@ -18,6 +18,7 @@ use Laravel\WorkOS\WorkOS;
 use Symfony\Component\HttpFoundation\Response;
 use WorkOS\Exception\NotFoundException;
 use WorkOS\Exception\WorkOSException;
+use WorkOS\RequestOptions;
 
 Route::get('/', [GameController::class, 'show'])->block();
 Route::get('/history', [GameController::class, 'history'])->middleware('auth')->name('history');
@@ -33,7 +34,7 @@ Route::get('/login', fn (AuthKitLoginRequest $request): Response => $request->re
     ->name('login');
 
 Route::get('/authenticate', function (AuthKitAuthenticationRequest $request): Response {
-    // The package's state check passes when both sides are missing, so a login must be pending.
+    // A login must be pending, even for a player who cancels and so never reaches the package's state check.
     abort_unless($request->session()->has('state') && is_string($request->query('state')), 403);
 
     // A player who cancels on AuthKit comes back with an error and no code.
@@ -61,7 +62,8 @@ Route::post('/logout', fn (AuthKitLogoutRequest $request): Response => $request-
 Route::delete('/account', function (Request $request, #[CurrentUser] User $user): RedirectResponse {
     if ($user->workos_id !== null) {
         try {
-            WorkOS::client()->userManagement()->deleteUser($user->workos_id);
+            // One quick retry, so a lost reply turns into a 404 on the second try; both tries fit inside the 10s session lock.
+            WorkOS::client()->userManagement()->deleteUser($user->workos_id, new RequestOptions(timeout: 4, maxRetries: 1));
         } catch (NotFoundException) {
             // The WorkOS login is already gone.
         } catch (WorkOSException $exception) {

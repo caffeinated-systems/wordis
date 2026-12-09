@@ -118,6 +118,7 @@ function workOsAuthenticates(string $code, string $workosId, string $email): voi
                 'updated_at' => '2026-10-21T00:00:00.000Z',
             ],
             'organization_id' => null,
+            'authentication_method' => 'GoogleOAuth',
             'access_token' => 'access-token',
             'refresh_token' => 'refresh-token',
         ])));
