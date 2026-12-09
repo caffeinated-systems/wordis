@@ -62,8 +62,9 @@ Route::post('/logout', fn (AuthKitLogoutRequest $request): Response => $request-
 Route::delete('/account', function (Request $request, #[CurrentUser] User $user): RedirectResponse {
     if ($user->workos_id !== null) {
         try {
-            // One quick retry, so a lost reply turns into a 404 on the second try; both tries fit inside the 10s session lock.
-            WorkOS::client()->userManagement()->deleteUser($user->workos_id, new RequestOptions(timeout: 4, maxRetries: 1));
+            // One quick retry, so a lost reply turns into a 404 on the second try. Two timeouts fit inside the 10s session lock,
+            // but the SDK waits out any Retry-After WorkOS sends with a 429 or 5xx, which can run past it.
+            WorkOS::client()->userManagement()->deleteUser($user->workos_id, new RequestOptions(timeout: 3, maxRetries: 1));
         } catch (NotFoundException) {
             // The WorkOS login is already gone.
         } catch (WorkOSException $exception) {

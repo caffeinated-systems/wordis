@@ -26,7 +26,7 @@ function workOsDeletes(string $workosId, int ...$statuses): void
         ->times(count($statuses))
         ->withArgs(fn (RequestInterface $request): bool => $request->getMethod() === 'DELETE'
             && (string) $request->getUri() === "https://api.workos.com/user_management/users/{$workosId}")
-        ->andReturn(...array_map(fn (int $status): Response => new Response($status), $statuses));
+        ->andReturn(...array_map(fn (int $status): Response => new Response($status, ['Retry-After' => '0']), $statuses));
 }
 
 test('a player deletes their WorkOS login, their account and their Games, and is signed out', function () {
