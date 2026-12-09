@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 use App\Models\Game;
 use App\Models\User;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
-use WorkOS\Client;
-use WorkOS\Exception\ServerException;
-use WorkOS\RequestClient\RequestClientInterface;
+use Psr\Http\Message\RequestInterface;
+use WorkOS\Exception\AuthenticationException;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\assertAuthenticatedAs;
@@ -17,22 +17,16 @@ use function Pest\Laravel\assertModelExists;
 use function Pest\Laravel\assertModelMissing;
 use function Pest\Laravel\delete;
 
-afterEach(function () {
-    Client::setRequestClient(null);
-});
-
 /**
  * Answer WorkOS's delete-user request for the given id with the given status code.
  */
 function workOsDeletes(string $workosId, int $status): void
 {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldReceive('request')
+    fakeWorkOs()->shouldReceive('handle')
         ->once()
-        ->withArgs(fn (string $method, string $url): bool => $method === 'delete' && $url === "https://api.workos.com/user_management/users/{$workosId}")
-        ->andReturn(['', [], $status]);
-
-    Client::setRequestClient($requestClient);
+        ->withArgs(fn (RequestInterface $request): bool => $request->getMethod() === 'DELETE'
+            && (string) $request->getUri() === "https://api.workos.com/user_management/users/{$workosId}")
+        ->andReturn(new Response($status));
 }
 
 test('a player deletes their WorkOS login, their account and their Games, and is signed out', function () {
@@ -66,7 +60,7 @@ test('a WorkOS failure keeps the account and its Games, and sends the player bac
     Exceptions::fake();
     $user = User::factory()->create(['workos_id' => 'user_staying']);
     $game = Game::factory()->for($user)->create();
-    workOsDeletes('user_staying', 500);
+    workOsDeletes('user_staying', 401);
 
     actingAs($user)->delete('/account')
         ->assertRedirect(route('history'))
@@ -74,7 +68,7 @@ test('a WorkOS failure keeps the account and its Games, and sends the player bac
 
     assertModelExists($user);
     assertModelExists($game);
-    Exceptions::assertReported(ServerException::class);
+    Exceptions::assertReported(AuthenticationException::class);
 });
 
 test('a failed local delete keeps the player signed in with everything, so they can retry', function () {
@@ -101,9 +95,7 @@ test('a failed local delete keeps the player signed in with everything, so they 
 });
 
 test('a guest cannot delete an account', function () {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldNotReceive('request');
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldNotReceive('handle');
 
     delete('/account')->assertRedirect(route('login'));
 });

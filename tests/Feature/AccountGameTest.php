@@ -6,7 +6,6 @@ use App\Models\Answer;
 use App\Models\Game;
 use App\Models\User;
 use Illuminate\Testing\TestResponse;
-use WorkOS\Client;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
@@ -17,10 +16,6 @@ use function Pest\Laravel\withSession;
 
 beforeEach(function () {
     Answer::factory()->today()->create(['word' => 'tiger']);
-});
-
-afterEach(function () {
-    Client::setRequestClient(null);
 });
 
 /**

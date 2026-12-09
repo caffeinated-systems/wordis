@@ -2,11 +2,15 @@
 
 declare(strict_types=1);
 
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Utils;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Mockery\MockInterface;
 use Pest\Browser\Api\PendingAwaitablePage;
+use Psr\Http\Message\RequestInterface;
 use Tests\TestCase;
-use WorkOS\Client;
-use WorkOS\RequestClient\RequestClientInterface;
 
 /*
 |--------------------------------------------------------------------------
@@ -21,6 +25,9 @@ use WorkOS\RequestClient\RequestClientInterface;
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    ->afterEach(function () {
+        Utils::setDefaultHandlerFactory(null);
+    })
     ->in('Feature', 'Browser');
 
 /*
@@ -76,16 +83,29 @@ function rowLetters(PendingAwaitablePage $page, int $rowIndex): string
 }
 
 /**
+ * Send WorkOS API requests to the returned mock's handle() instead of the network.
+ *
+ * The WorkOS SDK builds its own Guzzle client with the default handler, so the fake
+ * swaps Guzzle's default handler for the rest of the test.
+ */
+function fakeWorkOs(): MockInterface
+{
+    $workOs = Mockery::mock();
+    Utils::setDefaultHandlerFactory(fn (): Closure => fn (RequestInterface $request): PromiseInterface => Create::promiseFor($workOs->handle($request)));
+
+    return $workOs;
+}
+
+/**
  * Answer WorkOS's code exchange for the given code with the given WorkOS user.
  */
 function workOsAuthenticates(string $code, string $workosId, string $email): void
 {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldReceive('request')
+    fakeWorkOs()->shouldReceive('handle')
         ->once()
-        ->withArgs(fn (string $method, string $url, ?array $headers, ?array $params): bool => $url === 'https://api.workos.com/user_management/authenticate'
-            && $params['code'] === $code)
-        ->andReturn([json_encode([
+        ->withArgs(fn (RequestInterface $request): bool => (string) $request->getUri() === 'https://api.workos.com/user_management/authenticate'
+            && json_decode((string) $request->getBody(), true)['code'] === $code)
+        ->andReturn(new Response(200, ['Content-Type' => 'application/json'], json_encode([
             'user' => [
                 'object' => 'user',
                 'id' => $workosId,
@@ -100,7 +120,5 @@ function workOsAuthenticates(string $code, string $workosId, string $email): voi
             'organization_id' => null,
             'access_token' => 'access-token',
             'refresh_token' => 'refresh-token',
-        ]), [], 200]);
-
-    Client::setRequestClient($requestClient);
+        ])));
 }

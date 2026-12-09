@@ -18,7 +18,6 @@ use Laravel\WorkOS\WorkOS;
 use Symfony\Component\HttpFoundation\Response;
 use WorkOS\Exception\NotFoundException;
 use WorkOS\Exception\WorkOSException;
-use WorkOS\UserManagement;
 
 Route::get('/', [GameController::class, 'show'])->block();
 Route::get('/history', [GameController::class, 'history'])->middleware('auth')->name('history');
@@ -61,10 +60,8 @@ Route::post('/logout', fn (AuthKitLogoutRequest $request): Response => $request-
 // WorkOS goes first, so if it fails the account stays whole and the player can try again. Their Games cascade with the User.
 Route::delete('/account', function (Request $request, #[CurrentUser] User $user): RedirectResponse {
     if ($user->workos_id !== null) {
-        WorkOS::configure();
-
         try {
-            (new UserManagement)->deleteUser($user->workos_id);
+            WorkOS::client()->userManagement()->deleteUser($user->workos_id);
         } catch (NotFoundException) {
             // The WorkOS login is already gone.
         } catch (WorkOSException $exception) {

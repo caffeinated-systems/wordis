@@ -3,10 +3,9 @@
 declare(strict_types=1);
 
 use App\Models\User;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Exceptions;
-use WorkOS\Client;
 use WorkOS\Exception\BadRequestException;
-use WorkOS\RequestClient\RequestClientInterface;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\assertAuthenticatedAs;
@@ -15,10 +14,6 @@ use function Pest\Laravel\assertGuest;
 use function Pest\Laravel\get;
 use function Pest\Laravel\post;
 use function Pest\Laravel\withSession;
-
-afterEach(function () {
-    Client::setRequestClient(null);
-});
 
 test('a guest is sent to AuthKit to log in', function () {
     get('/login')
@@ -59,9 +54,7 @@ test('the callback signs in an existing player by their WorkOS id', function () 
 
 test('a WorkOS error at the callback is reported and the player is sent home as a guest', function () {
     Exceptions::fake();
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldReceive('request')->once()->andReturn([json_encode(['error' => 'invalid_grant']), [], 400]);
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldReceive('handle')->once()->andReturn(new Response(400, [], json_encode(['error' => 'invalid_grant'])));
 
     withSession(['state' => json_encode(['state' => 'abc'])])
         ->get('/authenticate?code=expired&state='.urlencode(json_encode(['state' => 'abc'])))
@@ -105,9 +98,7 @@ test('a player whose email another player used to have can sign up', function ()
 });
 
 test('a player who cancels on AuthKit is sent home without asking WorkOS for a code', function () {
-    $requestClient = Mockery::mock(RequestClientInterface::class);
-    $requestClient->shouldNotReceive('request');
-    Client::setRequestClient($requestClient);
+    fakeWorkOs()->shouldNotReceive('handle');
 
     withSession(['state' => json_encode(['state' => 'abc'])])
         ->get('/authenticate?error=access_denied&state='.urlencode(json_encode(['state' => 'abc'])))
