@@ -111,6 +111,11 @@ h1 {
     grid-area: 1 / 1;
 }
 
+/* Two quick taps on a key are two letters, not a double-tap zoom. On the keyboard rather than .key, so the gaps between keys are covered too; pinch zoom still works */
+#keyboard {
+    touch-action: manipulation;
+}
+
 #keyboard.hidden {
     visibility: hidden;
 }
